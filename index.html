@@ -156,14 +156,15 @@ function toast(s){dropToast();toastM=plane(2.4,.22,(g,W,H)=>{rr(g,2,2,W-4,H-4,(H
 function dropToast(){if(toastM){head.remove(toastM);toastM.material.map.dispose();toastM.geometry.dispose();toastM=null}}
 
 /* ---------- ekranai ---------- */
-const vid=$('#v');let curURL=null,curTex=null,mw=1,mh=1,mode='flat',mediaObjs=[],tick=null,back=showMenu,tok=0;
+const vid=$('#v');let padAct={},curURL=null,curTex=null,mw=1,mh=1,mode='flat',mediaObjs=[],tick=null,back=showMenu,tok=0;
 const MODES=['flat','sbs','360','360sbs','180sbs'],MODE_LT={flat:'Plokščias',sbs:'3D SBS','360':'360°','360sbs':'360° 3D','180sbs':'180° 3D'};
 function stopVideo(){try{vid.pause()}catch(e){}if(vid.getAttribute('src')){vid.removeAttribute('src');vid.load()}if(curURL){URL.revokeObjectURL(curURL);curURL=null}}
 function clearScreen(){
   stopVideo();root.remove(screen);
   screen.traverse(o=>{if(o.material){if(o.material.map)o.material.map.dispose();o.material.dispose()}if(o.geometry)o.geometry.dispose()});
   if(curTex){curTex.dispose();curTex=null}
-  screen=new THREE.Group();root.add(screen);hits=[];hover=null;pending=null;tick=null;fresh=true;mediaObjs=[];grid.visible=true;scene.background.setHex(0x07070b)}
+  screen=new THREE.Group();root.add(screen);hits=[];hover=null;pending=null;tick=null;fresh=true;mediaObjs=[];grid.visible=true;scene.background.setHex(0x07070b);
+  padAct={back:()=>back()}}
 function recenter(){const e=new THREE.Euler().setFromQuaternion(head.quaternion,'YXZ');root.rotation.y=e.y}
 const fileIn=$('#file');
 function pick(accept){fileIn.accept=accept;fileIn.value='';fileIn.click()}
@@ -191,7 +192,9 @@ function showMenu(){
   T.forEach((t,i)=>{const c=i%4,r=(i/4)|0;const m=at(card(.74,.52,t,t.fn,t.tap?{tap:1}:null),(c-1.5)*.82,.38-r*.6);
     if(t.local)allMedia().then(a=>{t.sub=`${a.length} ${plural(a.length)}`;m.userData.paint()})});
   at(pill(.9,.18,'⟲ Centruoti vaizdą',recenter),document.fullscreenEnabled?-.5:0,-.68);
-  if(document.fullscreenEnabled)at(pill(.9,.18,'⛶ Visas ekranas',()=>document.documentElement.requestFullscreen().catch(()=>{}),null,{tap:1}),.5,-.68)}
+  if(document.fullscreenEnabled)at(pill(.9,.18,'⛶ Visas ekranas',()=>document.documentElement.requestFullscreen().catch(()=>{}),null,{tap:1}),.5,-.68);
+  if(padOn)at(label(3.6,.13,'🎮 ✕ – pasirinkti · ○ – atgal · Options – meniu',{size:.065,color:'#8f93a3'}),0,-.88);
+  padAct.back=null}
 
 function showList(title,items,actions=[],empty='Tuščia',page=0){
   clearScreen();
@@ -202,7 +205,9 @@ function showList(title,items,actions=[],empty='Tuščia',page=0){
   slice.forEach((it,i)=>{const c=i%4,r=(i/4)|0,o=Object.assign({},it.o);const b=at(card(.74,.52,o,it.fn),(c-1.5)*.82,.4-r*.6);
     const th=it.thumb;if(th&&th.kind==='local'&&th.type==='image')thumbFor(th.id).then(img=>{if(img&&b.parent){o.img=img;b.userData.paint()}})});
   if(pages>1){at(pill(.26,.36,'‹',()=>go(page-1)),-1.95,.1);at(pill(.26,.36,'›',()=>go(page+1)),1.95,.1);
-    at(label(1,.12,`${page+1} / ${pages}`,{size:.07,color:'#a9adbd'}),0,-.36)}
+    at(label(1,.12,`${page+1} / ${pages}`,{size:.07,color:'#a9adbd'}),0,-.36);
+    padAct.prev=()=>go(page-1);padAct.next=()=>go(page+1)}
+  padAct.back=showMenu;
   const btns=[['‹ Meniu',showMenu]].concat(actions),pw=.8,gap=.08,tot=btns.length*(pw+gap)-gap;
   btns.forEach(([t,fn,acc,fl],i)=>at(pill(pw,.18,t,fn,acc,fl),-tot/2+pw/2+i*(pw+gap),-.6))}
 
@@ -233,8 +238,9 @@ function showHelp(){showMsg('Kaip naudotis',
   '• „Album“ ir „Failai“ atidaro iPhone failų parinkiklį, todėl trumpam išimkite telefoną iš akinių. Pasirinkti failai lieka „Saugykloje“.\n'+
   '• „Online“: įveskite tiesioginę .mp4 arba nuotraukos nuorodą. Kai kurios svetainės neleidžia rodyti savo turinio kitur.\n'+
   '• Žiūrint galite keisti režimą: plokščias, 3D SBS, 360°, 180°.\n'+
+  '• PS pultelis (Bluetooth): ✕ – pasirinkti / groti, ○ – atgal, □ – pauzė, △ – režimas, ◀ ▶ – ±10 s arba kitas failas, L1/R1 – ±30 s arba puslapis, ▲ – garsas, ▼ – į mėgstamus, Options – meniu, Create – centruoti, svirtelės – pasukti vaizdą.\n'+
   '• Visas ekranas iPhone: Safari → Bendrinti → „Į pradžios ekraną“ ir paleiskite nuo ikonėlės.',
-  [['‹ Meniu',showMenu]],1.25)}
+  [['‹ Meniu',showMenu]],1.55)}
 function showMsg(title,text,btns,th=.9){
   clearScreen();at(label(3.2,.24,title,{size:.15,weight:800}),0,.95);
   at(label(3.3,th+.2,text,{size:.075,color:'#d0d3de',align:'left'}),0,.25);
@@ -252,7 +258,9 @@ function showKeyboard(title,init,onOk){
   const sp=[['https://',()=>{txt+='https://';upd()}],['www.',()=>{txt+='www.';upd()}],['.com',()=>{txt+='.com';upd()}],['.lt',()=>{txt+='.lt';upd()}],['⌫',()=>{txt=txt.slice(0,-1);upd()}],['Išvalyti',()=>{txt='';upd()}]];
   sp.forEach(([t,fn],i)=>at(pill(.46,kh,t,fn),(i-2.5)*.5,.56-5*(kh+gap)));
   at(pill(.9,.2,'Atšaukti',()=>back()),-.5,-.98);
-  at(pill(.9,.2,'Gerai ▶',()=>{let u=txt.trim();if(!u||u==='https://'){toast('Įveskite adresą');return}if(!/^https?:\/\//i.test(u))u='https://'+u;onOk(u)},'#2f6fe0'),.5,-.98)}
+  const ok=()=>{let u=txt.trim();if(!u||u==='https://'){toast('Įveskite adresą');return}if(!/^https?:\/\//i.test(u))u='https://'+u;onOk(u)};
+  at(pill(.9,.2,'Gerai ▶',ok,'#2f6fe0'),.5,-.98);
+  padAct.back=()=>{txt=txt.slice(0,-1);upd()};padAct.menu=ok;padAct.alt=()=>back()}
 
 /* ---------- peržiūra ---------- */
 const thumbs=new Map();
@@ -295,9 +303,11 @@ function viewerControls(r,ctx){
   const isVid=r.type==='video',refs={},idx=ctx.findIndex(x=>keyOf(x)===keyOf(r));
   const seekBy=s=>{if(isFinite(vid.duration))vid.currentTime=Math.max(0,Math.min(vid.duration-.1,vid.currentTime+s))};
   const it=[['‹ Atgal',()=>back()]];
-  if(isVid)it.push(['−10 s',()=>seekBy(-10),null,{repeat:1}],['❚❚ Pauzė',()=>vid.paused?playVid():vid.pause(),null,null,'pp'],['+10 s',()=>seekBy(10),null,{repeat:1}],
+  const playPause=()=>vid.paused?playVid():vid.pause(),goPrev=()=>openMedia(ctx[(idx-1+ctx.length)%ctx.length],ctx),goNext=()=>openMedia(ctx[(idx+1)%ctx.length],ctx);
+  if(isVid){it.push(['−10 s',()=>seekBy(-10),null,{repeat:1}],['❚❚ Pauzė',playPause,null,null,'pp'],['+10 s',()=>seekBy(10),null,{repeat:1}],
     ['🔊 Garsas',()=>{vid.muted=!vid.muted},null,null,'snd']);
-  else if(ctx.length>1)it.push(['‹ Ankstesnis',()=>openMedia(ctx[(idx-1+ctx.length)%ctx.length],ctx)],['Kitas ›',()=>openMedia(ctx[(idx+1)%ctx.length],ctx)]);
+    Object.assign(padAct,{play:playPause,left:()=>seekBy(-10),right:()=>seekBy(10),prev:()=>seekBy(-30),next:()=>seekBy(30),up:()=>{vid.muted=!vid.muted}})}
+  else if(ctx.length>1){it.push(['‹ Ankstesnis',goPrev],['Kitas ›',goNext]);Object.assign(padAct,{left:goPrev,right:goNext,prev:goPrev,next:goNext})}
   it.push([isFav(r)?'★ Mėgstamas':'☆ Į mėgstamus',()=>refs.fav.userData.set(toggleFav(r)?'★ Mėgstamas':'☆ Į mėgstamus'),null,null,'fav'],
     ['Režimas: '+MODE_LT[mode],()=>{mode=MODES[(MODES.indexOf(mode)+1)%MODES.length];buildMedia();refs.mode.userData.set('Režimas: '+MODE_LT[mode])},null,null,'mode']);
   if(r.kind==='local')it.push(['🗑 Ištrinti',()=>showMsg('Ištrinti?',`„${r.name}“ bus pašalintas iš saugyklos.`,[
@@ -305,6 +315,7 @@ function viewerControls(r,ctx){
     ['Atšaukti',()=>openMedia(r,ctx)]])]);
   const pw=it.length>7?.44:.5,ph=.17,gap=.04,tot=it.length*(pw+gap)-gap;
   it.forEach(([t,fn,acc,fl,key],i)=>{const p=tilt(at(pill(pw,ph,t,fn,acc,fl),-tot/2+pw/2+i*(pw+gap),-1.24));if(key)refs[key]=p});
+  padAct.mode=()=>refs.mode.userData.on();padAct.fav=()=>{refs.fav.userData.on();toast(isFav(r)?'★ Pridėta prie mėgstamų':'Pašalinta iš mėgstamų')};
   tilt(at(label(3,.13,r.name||'',{size:.075,color:'#c9ccd8'}),0,-1.04));
   if(!isVid)return;
   let ratio=0,nt=0;
@@ -330,6 +341,43 @@ addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-down.x,dy=
 addEventListener('pointerup',()=>{down=null});
 cv.addEventListener('click',()=>{if(!dragged)tap();dragged=false});
 
+/* ---------- PS / žaidimų pultelis ---------- */
+// Standartinis išdėstymas (DualSense / DualShock / Xbox): 0 ✕, 1 ○, 2 □, 3 △, 4 L1, 5 R1, 8 Create, 9 Options, 10 L3, 11 R3, 12–15 kryžmė
+let padOn=false,padPrev=[],padHeld={};
+addEventListener('gamepadconnected',()=>{const first=!padOn;padOn=true;toast('🎮 Pultelis prijungtas');if(first&&started&&padAct.back===null)showMenu()});
+addEventListener('gamepaddisconnected',()=>toast('🎮 Pultelis atjungtas'));
+function padSelect(){
+  if(hover){if(hover.userData.tap){fire(hover,false);return}fire(hover,true);return}
+  if(pending){toast('Spustelėkite akinių mygtuką');return}
+  if(padAct.play)padAct.play()}
+function padPress(i){
+  const a=padAct,call=f=>{if(f)f()};
+  switch(i){
+    case 0:padSelect();break;
+    case 1:call(a.back);break;
+    case 2:call(a.play);break;
+    case 3:call(a.alt||a.mode);break;
+    case 4:call(a.prev);break;
+    case 5:call(a.next);break;
+    case 8:case 10:case 11:recenter();toast('Vaizdas sucentruotas');break;
+    case 9:if(a.menu)a.menu();else if(a.back!==null)showMenu();break;
+    case 12:call(a.up);break;
+    case 13:call(a.fav);break;
+    case 14:call(a.left);break;
+    case 15:call(a.right);break}}
+function padPoll(now,dt){
+  const list=navigator.getGamepads?navigator.getGamepads():[];let gp=null;
+  for(const g of list)if(g&&g.connected){gp=g;break}
+  if(!gp)return;if(!padOn){padOn=true}
+  gp.buttons.forEach((b,i)=>{const p=b.pressed||b.value>.5;
+    if(p&&!padPrev[i]){padHeld[i]=now+450;padPress(i)}
+    else if(p&&(i===14||i===15)&&padAct.play&&now>padHeld[i]){padHeld[i]=now+150;padPress(i)}
+    padPrev[i]=p});
+  const dz=v=>Math.abs(v)<.2?0:v,ax=dz(gp.axes[0]||0)+dz(gp.axes[2]||0),ay=dz(gp.axes[1]||0)+dz(gp.axes[3]||0),k=dt*.0022;
+  if(!ax&&!ay)return;
+  if(hasOri)root.rotation.y+=ax*k;
+  else{yaw-=ax*k;pitch=Math.max(-1.4,Math.min(1.4,pitch-ay*k))}}
+
 let started=false;
 function start(){
   if(started)return;started=true;$('#start').style.display='none';
@@ -349,6 +397,7 @@ let last=performance.now();
 function loop(now){
   requestAnimationFrame(loop);const dt=Math.min(100,now-last);last=now;
   if(hasOri)head.quaternion.slerp(tq,.5);else head.quaternion.setFromEuler(lookE.set(pitch,yaw,0,'YXZ'));
+  if(started)padPoll(now,dt);
   scene.updateMatrixWorld();gaze(dt);if(tick)tick(now);if(toastM&&now>toastT)dropToast();
   const w=innerWidth,h=innerHeight;
   if(stereo){renderer.setScissorTest(true);renderer.setViewport(0,0,w/2,h);renderer.setScissor(0,0,w/2,h);renderer.render(scene,camL);
