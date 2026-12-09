@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="lt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="VR Grotuvas">
+<meta name="theme-color" content="#000000">
+<title>VR Grotuvas</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#fff}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+#mid{position:fixed;top:0;bottom:0;left:50%;width:2px;margin-left:-1px;background:#000;display:none;pointer-events:none}
+.touch #mid{display:block}
+#v{position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none}
+#file{position:fixed;left:-9999px}
+#start{position:fixed;inset:0;display:none;background:#08080c;z-index:5}
+#start .eye{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:5vh 4vw;gap:2.5vh}
+#start .eye+.eye{border-left:2px solid #000}
+#start b{font-size:6vh;font-weight:800}
+#start span{font-size:3.4vh;color:#b9bccb;max-width:36ch;line-height:1.35}
+#start i{font-style:normal;font-size:3.4vh;background:#2f6fe0;padding:1.6vh 3.5vh;border-radius:99px}
+#rotate{position:fixed;inset:0;display:none;z-index:9;background:#000;align-items:center;justify-content:center;text-align:center;padding:32px;font-size:20px;line-height:1.4}
+@media (orientation:portrait){.touch #rotate{display:flex}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="mid"></div>
+<video id="v" playsinline webkit-playsinline preload="auto"></video>
+<input id="file" type="file" multiple>
+<div id="start">
+  <div class="eye"><b>VR Grotuvas</b><span>Įdėkite telefoną į VR akinius</span><i>Spustelėkite akinių mygtuką</i></div>
+  <div class="eye"><b>VR Grotuvas</b><span>Įdėkite telefoną į VR akinius</span><i>Spustelėkite akinių mygtuką</i></div>
+</div>
+<div id="rotate">Pasukite telefoną horizontaliai ir įdėkite jį į VR akinius.</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const stereo=matchMedia('(pointer:coarse)').matches;
+if(stereo)document.documentElement.classList.add('touch');
+const DWELL=2000, R=2.6, PX=420;
+const FONT='-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+const ACC_ALBUM='image/*,video/*';
+const ACC_FILES='.mp4,.mov,.m4v,.webm,.jpg,.jpeg,.png,.gif,.webp,.heic';
+
+/* ---------- saugykla ---------- */
+const LS={get(k,d){try{const v=JSON.parse(localStorage.getItem('vrg_'+k));return v==null?d:v}catch(e){return d}},
+          set(k,v){try{localStorage.setItem('vrg_'+k,JSON.stringify(v))}catch(e){}}};
+let dbp=null;
+function getDB(){if(!dbp)dbp=new Promise((res,rej)=>{const r=indexedDB.open('vrgrotuvas',1);r.onupgradeneeded=()=>r.result.createObjectStore('media',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});return dbp}
+async function idb(mode,fn){const d=await getDB();return new Promise((res,rej)=>{const t=d.transaction('media',mode);const rq=fn(t.objectStore('media'));t.oncomplete=()=>res(rq.result);t.onerror=t.onabort=()=>rej(t.error)})}
+const mem=new Map();
+async function putMedia(m){mem.set(m.id,m);try{await idb('readwrite',s=>s.put(m))}catch(e){}}
+async function allMedia(){try{const a=await idb('readonly',s=>s.getAll());const ids=new Set(a.map(x=>x.id));return a.concat([...mem.values()].filter(x=>!ids.has(x.id)))}catch(e){return[...mem.values()]}}
+async function getMedia(id){if(mem.has(id))return mem.get(id);try{return await idb('readonly',s=>s.get(id))}catch(e){return null}}
+async function delMedia(id){mem.delete(id);try{await idb('readwrite',s=>s.delete(id))}catch(e){}}
+const keyOf=r=>r.kind+':'+(r.id||r.url);
+const strip=r=>({kind:r.kind,id:r.id,url:r.url,name:r.name,type:r.type});
+const isFav=r=>LS.get('fav',[]).some(f=>keyOf(f)===keyOf(r));
+function toggleFav(r){let f=LS.get('fav',[]);if(isFav(r))f=f.filter(x=>keyOf(x)!==keyOf(r));else f.unshift(strip(r));LS.set('fav',f);return isFav(r)}
+function addHist(r){const h=LS.get('hist',[]).filter(x=>keyOf(x)!==keyOf(r));h.unshift(Object.assign(strip(r),{t:Date.now()}));LS.set('hist',h.slice(0,60))}
+const host=u=>{try{return new URL(u).hostname}catch(e){return u}};
+const plural=n=>n%10===1&&n%100!==11?'įrašas':(n%10>=2&&!(n%100>=11&&n%100<=19))?'įrašai':'įrašų';
+const fmt=s=>{if(!isFinite(s))return'0:00';s=Math.floor(s);const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`};
+function ago(t){const m=Math.round((Date.now()-t)/60000);if(m<1)return'ką tik';if(m<60)return`prieš ${m} min.`;const h=Math.round(m/60);if(h<24)return`prieš ${h} val.`;return`prieš ${Math.round(h/24)} d.`}
+
+/* ---------- 3D scena ---------- */
+const renderer=new THREE.WebGLRenderer({canvas:$('#c'),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x07070b);
+const grid=new THREE.GridHelper(40,40,0x2a2a3a,0x16161f);grid.position.y=-1.7;scene.add(grid);
+const head=new THREE.Object3D();scene.add(head);
+const mkCam=()=>new THREE.PerspectiveCamera(stereo?85:70,1,0.05,200);
+const camL=mkCam(),camR=mkCam(),camC=mkCam();
+camL.position.x=-0.032;camR.position.x=0.032;
+camL.layers.enable(1);camR.layers.enable(2);camC.layers.enable(1);
+head.add(camL,camR,camC);
+const root=new THREE.Group();scene.add(root);
+let screen=new THREE.Group();root.add(screen);
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);const a=stereo?(w/2)/h:w/h;for(const c of[camL,camR,camC]){c.aspect=a;c.updateProjectionMatrix()}}
+addEventListener('resize',resize);resize();
+
+/* ---------- piešimas ---------- */
+function rr(g,x,y,w,h,r){r=Math.min(r,h/2,w/2);g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
+function fit(g,t,max){t=String(t);if(g.measureText(t).width<=max)return t;while(t.length>1&&g.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…'}
+function wrap(g,t,W){const out=[];for(const para of String(t).split('\n')){let line='';for(const w of para.split(' ')){const s=line?line+' '+w:w;if(g.measureText(s).width>W&&line){out.push(line);line=w}else line=s}out.push(line)}return out}
+function cover(g,img,x,y,w,h){const iw=img.width,ih=img.height,s=Math.max(w/iw,h/ih);g.drawImage(img,x+(w-iw*s)/2,y+(h-ih*s)/2,iw*s,ih*s)}
+function plane(w,h,draw){
+  const c=document.createElement('canvas');c.width=Math.round(w*PX);c.height=Math.round(h*PX);
+  const g=c.getContext('2d'),tex=new THREE.CanvasTexture(c);tex.minFilter=THREE.LinearFilter;tex.generateMipmaps=false;
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));
+  m.userData.paint=()=>{g.clearRect(0,0,c.width,c.height);draw(g,c.width,c.height);tex.needsUpdate=true};
+  m.userData.paint();return m}
+let hits=[];
+function interactive(m,fn,flags){m.userData.on=fn;Object.assign(m.userData,flags||{});m.material.color.setScalar(.86);hits.push(m);return m}
+function drawCard(g,W,H,o){
+  const r=H*.16;rr(g,4,4,W-8,H-8,r);
+  const gr=g.createLinearGradient(0,0,W,H);gr.addColorStop(0,o.tint||'#3a3a44');gr.addColorStop(1,'#1b1b21');g.fillStyle=gr;g.fill();
+  g.lineWidth=3;g.strokeStyle='rgba(255,255,255,.16)';g.stroke();
+  const p=H*.13;g.textAlign='left';g.textBaseline='alphabetic';
+  if(o.img){g.save();rr(g,4,4,W-8,H*.6,r);g.clip();cover(g,o.img,4,4,W-8,H*.6);g.restore();
+    g.fillStyle='#fff';g.font=`700 ${H*.12}px ${FONT}`;g.fillText(fit(g,o.title,W-2*p),p,H*.76);
+    g.fillStyle='rgba(255,255,255,.55)';g.font=`500 ${H*.095}px ${FONT}`;g.fillText(fit(g,o.sub||'',W-2*p),p,H*.9);return}
+  g.font=`${H*.24}px ${FONT}`;g.textBaseline='top';g.fillText(o.icon||'',p,p);
+  g.fillStyle='rgba(255,255,255,.45)';g.font=`300 ${H*.2}px ${FONT}`;g.textAlign='right';g.fillText('›',W-p,p*.7);
+  g.textAlign='left';g.textBaseline='alphabetic';
+  g.fillStyle='#fff';g.font=`700 ${H*.14}px ${FONT}`;g.fillText(fit(g,o.title,W-2*p),p,H*.7);
+  g.fillStyle='rgba(255,255,255,.55)';g.font=`500 ${H*.105}px ${FONT}`;g.fillText(fit(g,o.sub||'',W-2*p),p,H*.86)}
+function card(w,h,o,fn,flags){const m=plane(w,h,(g,W,H)=>drawCard(g,W,H,o));m.userData.o=o;return interactive(m,fn,flags)}
+function pill(w,h,t,fn,accent,flags){
+  let txt=t;const m=plane(w,h,(g,W,H)=>{rr(g,3,3,W-6,H-6,(H-6)/2);g.fillStyle=accent||'rgba(44,44,54,.95)';g.fill();g.strokeStyle='rgba(255,255,255,.2)';g.lineWidth=3;g.stroke();
+    g.fillStyle='#fff';g.font=`600 ${H*.42}px ${FONT}`;g.textAlign='center';g.textBaseline='middle';g.fillText(fit(g,txt,W-H*.5),W/2,H/2+1)});
+  m.userData.set=s=>{if(s!==txt){txt=s;m.userData.paint()}};return interactive(m,fn,flags)}
+function label(w,h,text,o={}){
+  let txt=text;const m=plane(w,h,(g,W,H)=>{const fs=(o.size||.09)*PX;g.font=`${o.weight||500} ${fs}px ${FONT}`;g.fillStyle=o.color||'#fff';g.textAlign=o.align||'center';g.textBaseline='top';
+    const x=g.textAlign==='left'?0:g.textAlign==='right'?W:W/2;const lines=wrap(g,txt,W);let y=o.top?0:Math.max(0,(H-lines.length*fs*1.3)/2);for(const l of lines){g.fillText(l,x,y);y+=fs*1.3}});
+  m.userData.set=s=>{if(s!==txt){txt=s;m.userData.paint()}};return m}
+function at(m,x,y){const z=Math.sqrt(R*R-x*x);m.position.set(x,y,-z);m.rotation.order='YXZ';m.rotation.y=Math.atan2(-x,z);screen.add(m);return m}
+const tilt=m=>{m.rotation.x=-.35;return m};
+
+/* ---------- žvilgsnio kursorius ---------- */
+const ret=new THREE.Group();head.add(ret);
+const rmat=(c,o)=>new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:o,depthTest:false});
+const dot=new THREE.Mesh(new THREE.CircleGeometry(.012,20),rmat(0xffffff,1));
+const ringBg=new THREE.Mesh(new THREE.RingGeometry(.028,.038,40),rmat(0xffffff,.25));
+const ring=new THREE.Mesh(new THREE.RingGeometry(.028,.038,40,1,Math.PI/2,.001),rmat(0x4da3ff,1));
+for(const m of[dot,ringBg,ring]){m.renderOrder=20;ret.add(m)}
+let lastP=0;
+function setRing(p){ring.geometry.dispose();ring.geometry=new THREE.RingGeometry(.028,.038,40,1,Math.PI/2,Math.max(.001,p*Math.PI*2))}
+const ray=new THREE.Raycaster(),c0=new THREE.Vector2();
+let hover=null,hoverT=0,lastHit=null,pending=null,fresh=true;
+function hoverOn(o){o.scale.setScalar(1.06);o.material.color.setScalar(1)}
+function hoverOff(o){o.scale.setScalar(1);o.material.color.setScalar(.86);o.userData.fired=false}
+function fire(o,gesture){
+  if(o.userData.repeat)hoverT=0;else o.userData.fired=true;
+  if(o.userData.tap&&!gesture){pending=()=>o.userData.on(lastHit);toast('Spustelėkite akinių mygtuką');return}
+  o.userData.on(lastHit)}
+function gaze(dt){
+  ray.setFromCamera(c0,camC);const h=ray.intersectObjects(hits,false)[0],o=h?h.object:null;lastHit=h||null;
+  if(o!==hover){if(hover)hoverOff(hover);hover=o;hoverT=0;if(o){hoverOn(o);if(fresh)o.userData.fired=true}fresh=false}
+  else if(o&&!o.userData.fired){hoverT+=dt;if(hoverT>=DWELL)fire(o,false)}
+  const d=h?Math.max(.6,h.distance-.02):R;ret.position.z=-d;ret.scale.setScalar(d/2);
+  ringBg.visible=!!hover;const p=hover&&!hover.userData.fired?Math.min(1,hoverT/DWELL):0;
+  if(Math.abs(p-lastP)>.01||(p===0&&lastP!==0)){setRing(p);lastP=p}}
+function tap(){if(pending){const p=pending;pending=null;p();return}if(hover)fire(hover,true)}
+
+/* ---------- pranešimai ---------- */
+let toastM=null,toastT=0;
+function toast(s){dropToast();toastM=plane(2.4,.22,(g,W,H)=>{rr(g,2,2,W-4,H-4,(H-4)/2);g.fillStyle='rgba(22,22,30,.94)';g.fill();g.fillStyle='#fff';g.font=`600 ${H*.4}px ${FONT}`;g.textAlign='center';g.textBaseline='middle';g.fillText(fit(g,s,W-40),W/2,H/2)});
+  toastM.position.set(0,-.55,-2);toastM.renderOrder=15;toastM.material.depthTest=false;head.add(toastM);toastT=performance.now()+3000}
+function dropToast(){if(toastM){head.remove(toastM);toastM.material.map.dispose();toastM.geometry.dispose();toastM=null}}
+
+/* ---------- ekranai ---------- */
+const vid=$('#v');let curURL=null,curTex=null,mw=1,mh=1,mode='flat',mediaObjs=[],tick=null,back=showMenu,tok=0;
+const MODES=['flat','sbs','360','360sbs','180sbs'],MODE_LT={flat:'Plokščias',sbs:'3D SBS','360':'360°','360sbs':'360° 3D','180sbs':'180° 3D'};
+function stopVideo(){try{vid.pause()}catch(e){}if(vid.getAttribute('src')){vid.removeAttribute('src');vid.load()}if(curURL){URL.revokeObjectURL(curURL);curURL=null}}
+function clearScreen(){
+  stopVideo();root.remove(screen);
+  screen.traverse(o=>{if(o.material){if(o.material.map)o.material.map.dispose();o.material.dispose()}if(o.geometry)o.geometry.dispose()});
+  if(curTex){curTex.dispose();curTex=null}
+  screen=new THREE.Group();root.add(screen);hits=[];hover=null;pending=null;tick=null;fresh=true;mediaObjs=[];grid.visible=true;scene.background.setHex(0x07070b)}
+function recenter(){const e=new THREE.Euler().setFromQuaternion(head.quaternion,'YXZ');root.rotation.y=e.y}
+const fileIn=$('#file');
+function pick(accept){fileIn.accept=accept;fileIn.value='';fileIn.click()}
+fileIn.onchange=async()=>{
+  const fs=[...fileIn.files];if(!fs.length)return;toast(`Įrašoma: ${fs.length}`);const saved=[];
+  for(const f of fs){const type=/^video/.test(f.type)||/\.(mp4|mov|m4v|webm)$/i.test(f.name)?'video':'image';
+    const it={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),name:f.name||'Failas',type,blob:f,added:Date.now()};await putMedia(it);saved.push(it)}
+  const refs=saved.map(m=>({kind:'local',id:m.id,name:m.name,type:m.type}));
+  if(refs.length===1){back=showLocal;openMedia(refs[0],refs)}else showLocal()};
+
+function showMenu(){
+  clearScreen();back=showMenu;
+  at(label(3.2,.3,'VR Grotuvas',{size:.2,weight:800}),0,1.05);
+  at(label(3.6,.16,'Žiūrėkite į elementą 2 s arba spustelėkite akinių mygtuką',{size:.075,color:'#a9adbd'}),0,.83);
+  const favN=LS.get('fav',[]).length,histN=LS.get('hist',[]).length;
+  const T=[
+    {icon:'🖼️',title:'Album',sub:'Nuotraukos ir video',tint:'#7a4a3c',fn:()=>pick(ACC_ALBUM),tap:1},
+    {icon:'📁',title:'Failai',sub:'Files programėlė',tint:'#4b4a58',fn:()=>pick(ACC_FILES),tap:1},
+    {icon:'🗄️',title:'Saugykla',sub:'…',tint:'#4a3a36',fn:showLocal,local:1},
+    {icon:'🔗',title:'Online',sub:'Paleisti pagal URL',tint:'#34343c',fn:showOnline},
+    {icon:'🧭',title:'Svetainės',sub:'Naršyti internete',tint:'#2c3646',fn:showWeb},
+    {icon:'⭐',title:'Mėgstamiausi',sub:`${favN} ${plural(favN)}`,tint:'#2e3350',fn:showFavs},
+    {icon:'🕘',title:'Istorija',sub:`${histN} ${plural(histN)}`,tint:'#2b3c31',fn:showHist},
+    {icon:'💡',title:'Pagalba',sub:'Kaip naudotis',tint:'#433f2a',fn:showHelp}];
+  T.forEach((t,i)=>{const c=i%4,r=(i/4)|0;const m=at(card(.74,.52,t,t.fn,t.tap?{tap:1}:null),(c-1.5)*.82,.38-r*.6);
+    if(t.local)allMedia().then(a=>{t.sub=`${a.length} ${plural(a.length)}`;m.userData.paint()})});
+  at(pill(.9,.18,'⟲ Centruoti vaizdą',recenter),document.fullscreenEnabled?-.5:0,-.68);
+  if(document.fullscreenEnabled)at(pill(.9,.18,'⛶ Visas ekranas',()=>document.documentElement.requestFullscreen().catch(()=>{}),null,{tap:1}),.5,-.68)}
+
+function showList(title,items,actions=[],empty='Tuščia',page=0){
+  clearScreen();
+  at(label(3.2,.26,title,{size:.16,weight:800}),0,1.02);
+  const per=8,pages=Math.max(1,Math.ceil(items.length/per));page=Math.min(page,pages-1);
+  const slice=items.slice(page*per,page*per+per),go=p=>showList(title,items,actions,empty,(p+pages)%pages);
+  if(!slice.length)at(label(2.8,.5,empty,{size:.09,color:'#a9adbd'}),0,.15);
+  slice.forEach((it,i)=>{const c=i%4,r=(i/4)|0,o=Object.assign({},it.o);const b=at(card(.74,.52,o,it.fn),(c-1.5)*.82,.4-r*.6);
+    const th=it.thumb;if(th&&th.kind==='local'&&th.type==='image')thumbFor(th.id).then(img=>{if(img&&b.parent){o.img=img;b.userData.paint()}})});
+  if(pages>1){at(pill(.26,.36,'‹',()=>go(page-1)),-1.95,.1);at(pill(.26,.36,'›',()=>go(page+1)),1.95,.1);
+    at(label(1,.12,`${page+1} / ${pages}`,{size:.07,color:'#a9adbd'}),0,-.36)}
+  const btns=[['‹ Meniu',showMenu]].concat(actions),pw=.8,gap=.08,tot=btns.length*(pw+gap)-gap;
+  btns.forEach(([t,fn,acc,fl],i)=>at(pill(pw,.18,t,fn,acc,fl),-tot/2+pw/2+i*(pw+gap),-.6))}
+
+function mediaItem(r,ctx,sub){return{o:{icon:r.kind==='web'?'🧭':r.type==='video'?'🎬':'🖼️',title:r.name||r.url,tint:'#34343e',
+  sub:sub||(r.kind==='web'?host(r.url):r.kind==='url'?'Online · '+host(r.url):r.type==='video'?'Video':'Nuotrauka')},thumb:r,
+  fn:()=>r.kind==='web'?confirmWeb(r):openMedia(r,ctx)}}
+async function showLocal(){
+  const all=(await allMedia()).sort((a,b)=>b.added-a.added),refs=all.map(m=>({kind:'local',id:m.id,name:m.name,type:m.type}));
+  back=showLocal;showList('Vietinė saugykla',refs.map(r=>mediaItem(r,refs)),[['+ Pridėti',()=>pick(ACC_ALBUM),'#2f6fe0',{tap:1}]],'Čia dar nieko nėra. Pridėkite nuotraukų ar video per „Album“ arba „Failai“.')}
+function showFavs(){const f=LS.get('fav',[]),ctx=f.filter(x=>x.kind!=='web');back=showFavs;
+  showList('Mėgstamiausi',f.map(r=>mediaItem(r,ctx)),[],'Kol kas tuščia. Žiūrėdami ar svetainių sąraše spustelėkite „☆ Į mėgstamus“.')}
+function showHist(){const h=LS.get('hist',[]),ctx=h.filter(x=>x.kind!=='web');back=showHist;
+  showList('Istorija',h.map(r=>mediaItem(r,ctx,ago(r.t))),[['Išvalyti',()=>{LS.set('hist',[]);showHist()},'#7a2a26']],'Istorija tuščia.')}
+function showWeb(){const f=LS.get('fav',[]).filter(x=>x.kind==='web');back=showWeb;
+  showList('Svetainės',f.map(r=>mediaItem(r,[])),[['+ Naujas adresas',()=>showKeyboard('Įveskite svetainės adresą','https://',u=>confirmWeb({kind:'web',url:u,name:host(u)})),'#2f6fe0']],
+    'Išsaugotų svetainių dar nėra. Spustelėkite „+ Naujas adresas“.')}
+function confirmWeb(r){
+  showMsg(r.name||host(r.url),`${r.url}\n\nSvetainė atsidarys įprastoje naršyklėje, o VR režimas išsijungs. Į grotuvą grįšite naršyklės mygtuku „Atgal“.`,[
+    ['Atidaryti',()=>{addHist(r);location.href=r.url},'#2f6fe0'],
+    [isFav(r)?'★ Mėgstama':'☆ Į mėgstamus',()=>{toggleFav(r);confirmWeb(r)}],
+    ['‹ Atgal',()=>back()]])}
+function showOnline(){back=showMenu;
+  showKeyboard('Įveskite video ar nuotraukos adresą (URL)',LS.get('lastUrl','https://'),u=>{LS.set('lastUrl',u);
+    const name=decodeURIComponent(u.split(/[?#]/)[0].split('/').pop()||'')||host(u);
+    const r={kind:'url',url:u,name,type:/\.(jpe?g|png|webp|gif|heic)$/i.test(u.split(/[?#]/)[0])?'image':'video'};openMedia(r,[r])})}
+function showHelp(){showMsg('Kaip naudotis',
+  '• Žiūrėkite į mygtuką 2 sekundes ir jis suveiks. Akinių mygtukas (arba bakstelėjimas į ekraną) suveikia iš karto.\n'+
+  '• „Album“ ir „Failai“ atidaro iPhone failų parinkiklį, todėl trumpam išimkite telefoną iš akinių. Pasirinkti failai lieka „Saugykloje“.\n'+
+  '• „Online“: įveskite tiesioginę .mp4 arba nuotraukos nuorodą. Kai kurios svetainės neleidžia rodyti savo turinio kitur.\n'+
+  '• Žiūrint galite keisti režimą: plokščias, 3D SBS, 360°, 180°.\n'+
+  '• Visas ekranas iPhone: Safari → Bendrinti → „Į pradžios ekraną“ ir paleiskite nuo ikonėlės.',
+  [['‹ Meniu',showMenu]],1.25)}
+function showMsg(title,text,btns,th=.9){
+  clearScreen();at(label(3.2,.24,title,{size:.15,weight:800}),0,.95);
+  at(label(3.3,th+.2,text,{size:.075,color:'#d0d3de',align:'left'}),0,.25);
+  const pw=.82,gap=.08,tot=btns.length*(pw+gap)-gap;
+  btns.forEach(([t,fn,acc,fl],i)=>at(pill(pw,.2,t,fn,acc,fl),-tot/2+pw/2+i*(pw+gap),-.68))}
+
+function showKeyboard(title,init,onOk){
+  clearScreen();let txt=init||'';
+  at(label(3.4,.2,title,{size:.11,weight:800}),0,1.12);
+  const field=plane(3.4,.24,(g,W,H)=>{rr(g,3,3,W-6,H-6,24);g.fillStyle='#15151c';g.fill();g.strokeStyle='#4d8dff';g.lineWidth=4;g.stroke();
+    g.fillStyle='#fff';g.font=`500 ${H*.42}px ${FONT}`;g.textAlign='left';g.textBaseline='middle';let s=txt+'|';while(g.measureText(s).width>W-50&&s.length>1)s=s.slice(1);g.fillText(s,24,H/2)});
+  at(field,0,.86);const upd=()=>field.userData.paint();
+  const rows=['1234567890','qwertyuiop','asdfghjkl','zxcvbnm','./:-_?=&%#'],kw=.26,kh=.19,gap=.035;
+  rows.forEach((row,ri)=>[...row].forEach((ch,i)=>at(pill(kw,kh,ch,()=>{txt+=ch;upd()}),(i-(row.length-1)/2)*(kw+gap),.56-ri*(kh+gap))));
+  const sp=[['https://',()=>{txt+='https://';upd()}],['www.',()=>{txt+='www.';upd()}],['.com',()=>{txt+='.com';upd()}],['.lt',()=>{txt+='.lt';upd()}],['⌫',()=>{txt=txt.slice(0,-1);upd()}],['Išvalyti',()=>{txt='';upd()}]];
+  sp.forEach(([t,fn],i)=>at(pill(.46,kh,t,fn),(i-2.5)*.5,.56-5*(kh+gap)));
+  at(pill(.9,.2,'Atšaukti',()=>back()),-.5,-.98);
+  at(pill(.9,.2,'Gerai ▶',()=>{let u=txt.trim();if(!u||u==='https://'){toast('Įveskite adresą');return}if(!/^https?:\/\//i.test(u))u='https://'+u;onOk(u)},'#2f6fe0'),.5,-.98)}
+
+/* ---------- peržiūra ---------- */
+const thumbs=new Map();
+function loadImg(src,cors){return new Promise((res,rej)=>{const i=new Image();if(cors)i.crossOrigin='anonymous';i.onload=()=>res(i);i.onerror=()=>rej(new Error('img'));i.src=src})}
+function shrink(img,max){const iw=img.naturalWidth||img.width,ih=img.naturalHeight||img.height,s=Math.min(1,max/Math.max(iw,ih));
+  const c=document.createElement('canvas');c.width=Math.max(1,Math.round(iw*s));c.height=Math.max(1,Math.round(ih*s));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c}
+function thumbFor(id){if(!thumbs.has(id))thumbs.set(id,getMedia(id).then(async m=>{if(!m)return null;const u=URL.createObjectURL(m.blob);try{return shrink(await loadImg(u),360)}finally{URL.revokeObjectURL(u)}}).catch(()=>null));return thumbs.get(id)}
+function playVid(){const p=vid.play();if(p)p.catch(()=>{vid.muted=true;vid.play().then(()=>toast('Garsas išjungtas – įjunkite mygtuku „Garsas“')).catch(()=>{pending=()=>vid.play();toast('Spustelėkite akinių mygtuką, kad paleistumėte')})})}
+function waitVid(){return new Promise((res,rej)=>{const ok=()=>{cl();res()},bad=()=>{cl();rej(new Error('vid'))},to=setTimeout(bad,25000);
+  function cl(){clearTimeout(to);vid.removeEventListener('loadedmetadata',ok);vid.removeEventListener('error',bad)}
+  if(vid.readyState>=1)return ok();vid.addEventListener('loadedmetadata',ok);vid.addEventListener('error',bad)})}
+function guessMode(n,w,h){n=(n||'').toLowerCase();const a=w/h;if(/180/.test(n))return'180sbs';if(/360/.test(n)&&/sbs|3d/.test(n))return'360sbs';
+  if(a>1.9&&a<2.1)return'360';if(/sbs|_lr|3d/.test(n)||a>3.4)return'sbs';return'flat'}
+function buildMedia(){
+  for(const m of mediaObjs){screen.remove(m);m.geometry.dispose();if(m.material.map!==curTex)m.material.map.dispose();m.material.dispose()}mediaObjs=[];
+  const sbs=mode.includes('sbs'),flat=mode==='flat'||mode==='sbs',a=(sbs?mw/2:mw)/mh;
+  for(const L of sbs?[1,2]:[0]){
+    let geo;if(flat){const W=a>=1.33?4.4:3*a;geo=new THREE.PlaneGeometry(W,W/a)}
+    else{geo=mode==='180sbs'?new THREE.SphereGeometry(30,64,40,Math.PI,Math.PI):new THREE.SphereGeometry(30,64,40);geo.scale(-1,1,1)}
+    let t=curTex;if(sbs){t=curTex.clone();t.repeat.set(.5,1);t.offset.set(L===2?.5:0,0);t.needsUpdate=true}
+    const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:t}));m.layers.set(L);
+    if(flat)m.position.set(0,.35,-4.6);else if(mode!=='180sbs')m.rotation.y=-Math.PI/2;
+    m.renderOrder=-1;screen.add(m);mediaObjs.push(m)}
+  grid.visible=flat;scene.background.setHex(flat?0x050507:0)}
+async function openMedia(r,ctx){
+  const my=++tok;clearScreen();const loading=at(label(2.4,.2,'Kraunama…',{size:.1,color:'#a9adbd'}),0,.2);addHist(r);
+  let src=r.url;
+  if(r.kind==='local'){const m=await getMedia(r.id);if(my!==tok)return;
+    if(!m){showMsg('Failas nerastas','Šis failas jau ištrintas iš saugyklos.',[['‹ Atgal',()=>back()]]);return}
+    src=URL.createObjectURL(m.blob);curURL=src}
+  try{
+    if(r.type==='image'){const img=await loadImg(src,r.kind==='url');if(my!==tok)return;const c=shrink(img,3840);curTex=new THREE.CanvasTexture(c);mw=c.width;mh=c.height}
+    else{if(r.kind==='url')vid.crossOrigin='anonymous';else vid.removeAttribute('crossorigin');vid.muted=false;vid.src=src;vid.load();playVid();await waitVid();if(my!==tok)return;
+      curTex=new THREE.VideoTexture(vid);mw=vid.videoWidth||1920;mh=vid.videoHeight||1080}
+  }catch(e){if(my!==tok)return;showMsg('Nepavyko atidaryti','Patikrinkite nuorodą arba failą. Kai kurios svetainės neleidžia rodyti savo video ar nuotraukų kitose programėlėse – tada reikia tiesioginės nuorodos į .mp4 failą.',[['‹ Atgal',()=>back()]]);return}
+  curTex.minFilter=THREE.LinearFilter;curTex.generateMipmaps=false;
+  screen.remove(loading);loading.geometry.dispose();loading.material.map.dispose();loading.material.dispose();
+  mode=guessMode(r.name,mw,mh);buildMedia();viewerControls(r,ctx||[r])}
+function viewerControls(r,ctx){
+  const isVid=r.type==='video',refs={},idx=ctx.findIndex(x=>keyOf(x)===keyOf(r));
+  const seekBy=s=>{if(isFinite(vid.duration))vid.currentTime=Math.max(0,Math.min(vid.duration-.1,vid.currentTime+s))};
+  const it=[['‹ Atgal',()=>back()]];
+  if(isVid)it.push(['−10 s',()=>seekBy(-10),null,{repeat:1}],['❚❚ Pauzė',()=>vid.paused?playVid():vid.pause(),null,null,'pp'],['+10 s',()=>seekBy(10),null,{repeat:1}],
+    ['🔊 Garsas',()=>{vid.muted=!vid.muted},null,null,'snd']);
+  else if(ctx.length>1)it.push(['‹ Ankstesnis',()=>openMedia(ctx[(idx-1+ctx.length)%ctx.length],ctx)],['Kitas ›',()=>openMedia(ctx[(idx+1)%ctx.length],ctx)]);
+  it.push([isFav(r)?'★ Mėgstamas':'☆ Į mėgstamus',()=>refs.fav.userData.set(toggleFav(r)?'★ Mėgstamas':'☆ Į mėgstamus'),null,null,'fav'],
+    ['Režimas: '+MODE_LT[mode],()=>{mode=MODES[(MODES.indexOf(mode)+1)%MODES.length];buildMedia();refs.mode.userData.set('Režimas: '+MODE_LT[mode])},null,null,'mode']);
+  if(r.kind==='local')it.push(['🗑 Ištrinti',()=>showMsg('Ištrinti?',`„${r.name}“ bus pašalintas iš saugyklos.`,[
+    ['🗑 Ištrinti',async()=>{await delMedia(r.id);thumbs.delete(r.id);const k=keyOf(r);LS.set('fav',LS.get('fav',[]).filter(x=>keyOf(x)!==k));LS.set('hist',LS.get('hist',[]).filter(x=>keyOf(x)!==k));toast('Ištrinta');showLocal()},'#9b2b25'],
+    ['Atšaukti',()=>openMedia(r,ctx)]])]);
+  const pw=it.length>7?.44:.5,ph=.17,gap=.04,tot=it.length*(pw+gap)-gap;
+  it.forEach(([t,fn,acc,fl,key],i)=>{const p=tilt(at(pill(pw,ph,t,fn,acc,fl),-tot/2+pw/2+i*(pw+gap),-1.24));if(key)refs[key]=p});
+  tilt(at(label(3,.13,r.name||'',{size:.075,color:'#c9ccd8'}),0,-1.04));
+  if(!isVid)return;
+  let ratio=0,nt=0;
+  const bar=tilt(at(interactive(plane(2.6,.08,(g,W,H)=>{rr(g,2,2,W-4,H-4,(H-4)/2);g.fillStyle='rgba(255,255,255,.2)';g.fill();
+    if(ratio>0){rr(g,2,2,Math.max(H,(W-4)*ratio),H-4,(H-4)/2);g.fillStyle='#4da3ff';g.fill()}}),h=>{if(h&&h.uv&&isFinite(vid.duration))vid.currentTime=h.uv.x*vid.duration}),-.25,-1.44));
+  const tl=tilt(at(label(.7,.1,'0:00 / 0:00',{size:.06,color:'#c9ccd8'}),1.35,-1.44));
+  tick=now=>{if(now<nt)return;nt=now+250;ratio=isFinite(vid.duration)&&vid.duration?vid.currentTime/vid.duration:0;bar.userData.paint();
+    tl.userData.set(fmt(vid.currentTime)+' / '+fmt(vid.duration));refs.pp.userData.set(vid.paused?'▶ Groti':'❚❚ Pauzė');refs.snd.userData.set(vid.muted?'🔇 Garsas':'🔊 Garsas')}}
+
+/* ---------- galvos sekimas ---------- */
+const tq=new THREE.Quaternion(),zee=new THREE.Vector3(0,0,1),eul=new THREE.Euler(),q0=new THREE.Quaternion(),q1=new THREE.Quaternion(-Math.sqrt(.5),0,0,Math.sqrt(.5)),lookE=new THREE.Euler();
+let hasOri=false,firstOri=true,yaw=0,pitch=0;
+const screenAngle=()=>((screen_&&screen_.orientation&&screen_.orientation.angle)||window.orientation||0)*Math.PI/180;
+const screen_=window.screen;
+function onOri(e){if(e.alpha==null)return;hasOri=true;const d=Math.PI/180;eul.set(e.beta*d,e.alpha*d,-e.gamma*d,'YXZ');
+  tq.setFromEuler(eul).multiply(q1).multiply(q0.setFromAxisAngle(zee,-screenAngle()));
+  if(firstOri){firstOri=false;head.quaternion.copy(tq);setTimeout(recenter,60)}}
+let down=null,dragged=false;
+const cv=$('#c');
+cv.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY,yaw,pitch};dragged=false});
+addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;if(Math.hypot(dx,dy)>12)dragged=true;
+  if(!hasOri&&dragged){yaw=down.yaw+dx*.005;pitch=Math.max(-1.4,Math.min(1.4,down.pitch+dy*.005))}});
+addEventListener('pointerup',()=>{down=null});
+cv.addEventListener('click',()=>{if(!dragged)tap();dragged=false});
+
+let started=false;
+function start(){
+  if(started)return;started=true;$('#start').style.display='none';
+  try{vid.muted=true;const p=vid.play();if(p)p.catch(()=>{});vid.pause();vid.muted=false}catch(e){}
+  const perm=window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission;
+  if(typeof perm==='function')DeviceOrientationEvent.requestPermission().then(s=>{if(s!=='granted')toast('Judesio jutikliai neleisti – sukite vaizdą pirštu')}).catch(()=>{});
+  addEventListener('deviceorientation',onOri);
+  try{if(navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}
+  showMenu();
+  setTimeout(()=>{if(!hasOri)toast(stereo?'Judesio jutiklių nėra – sukite vaizdą pirštu':'Vilkite pele, kad apsidairytumėte')},1500)}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&started)try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}});
+if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function'){
+  $('#start').style.display='flex';$('#start').addEventListener('click',start)}
+else start();
+
+let last=performance.now();
+function loop(now){
+  requestAnimationFrame(loop);const dt=Math.min(100,now-last);last=now;
+  if(hasOri)head.quaternion.slerp(tq,.5);else head.quaternion.setFromEuler(lookE.set(pitch,yaw,0,'YXZ'));
+  scene.updateMatrixWorld();gaze(dt);if(tick)tick(now);if(toastM&&now>toastT)dropToast();
+  const w=innerWidth,h=innerHeight;
+  if(stereo){renderer.setScissorTest(true);renderer.setViewport(0,0,w/2,h);renderer.setScissor(0,0,w/2,h);renderer.render(scene,camL);
+    renderer.setViewport(w/2,0,w/2,h);renderer.setScissor(w/2,0,w/2,h);renderer.render(scene,camR)}
+  else{renderer.setScissorTest(false);renderer.setViewport(0,0,w,h);renderer.render(scene,camC)}}
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
