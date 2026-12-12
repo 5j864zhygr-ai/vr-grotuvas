@@ -183,7 +183,7 @@ function applyVol(){
 function volStep(d){vol=Math.max(0,Math.min(2,Math.round((vol+d*.1)*10)/10));LS.set('vol',vol);if(vid.muted&&d>0)vid.muted=false;applyVol();toast('Garsumas '+Math.round(vol*100)+'%',1200)}
 
 /* ---------- ekranai ---------- */
-const vid=$('#v');let curURL=null,curTex=null,mw=1,mh=1,mode='flat',mediaG=null,tick=null,back=showMenu,tok=0,cur=null,ctrl=[],refs={};
+const vid=$('#v');let padAct={},curURL=null,curTex=null,mw=1,mh=1,mode='flat',mediaG=null,tick=null,back=showMenu,tok=0,cur=null,ctrl=[],refs={};
 const MODEDEF={
   flat:{n:'Plokščias',k:'flat',st:''},curve:{n:'Kreivas ekranas',k:'curve',st:''},
   sbs:{n:'3D SBS',k:'flat',st:'sbs'},sbsf:{n:'3D SBS pilnas',k:'flat',st:'sbsf'},tb:{n:'3D viršus/apačia',k:'flat',st:'tb'},
@@ -209,7 +209,8 @@ function clearScreen(){
   screen.traverse(o=>{if(o.material){if(o.material.map)o.material.map.dispose();o.material.dispose()}if(o.geometry)o.geometry.dispose()});
   if(curTex){curTex.dispose();curTex=null}
   screen=new THREE.Group();root.add(screen);hits=[];ctrl=[];refs={};mediaG=null;cur=null;
-  hover=null;pending=null;tick=null;fresh=true;grid.visible=true;scene.background.setHex(0x07070b);setFov(1)}
+  hover=null;pending=null;tick=null;fresh=true;grid.visible=true;scene.background.setHex(0x07070b);setFov(1);
+  padAct={back:()=>back()}}
 function autoCenter(){const e=new THREE.Euler().setFromQuaternion(head.quaternion,'YXZ');root.rotation.set(0,e.y,0)}
 const fileIn=$('#file');
 function pick(accept){fileIn.accept=accept;fileIn.value='';fileIn.click()}
@@ -238,7 +239,9 @@ function showMenu(){
     if(t.local)allMedia().then(a=>{t.sub=`${a.length} ${plural(a.length)}`;m.userData.paint()})});
   const fsOk=!!document.fullscreenEnabled;
   at(pill(.9,.18,'⟲ Centruoti',startCenter),fsOk?-.5:0,-.68);
-  if(fsOk)at(pill(.9,.18,'⛶ Visas ekranas',()=>document.documentElement.requestFullscreen().catch(()=>{}),null,{tap:1}),.5,-.68)}
+  if(fsOk)at(pill(.9,.18,'⛶ Visas ekranas',()=>document.documentElement.requestFullscreen().catch(()=>{}),null,{tap:1}),.5,-.68);
+  if(padOn)at(label(3.6,.13,'🎮 ✕ – pasirinkti · ○ – atgal · Options – meniu',{size:.065,color:'#8f93a3'}),0,-.88);
+  padAct.back=null}
 
 function showList(title,items,actions=[],empty='Tuščia',page=0){
   clearScreen();
@@ -249,7 +252,9 @@ function showList(title,items,actions=[],empty='Tuščia',page=0){
   slice.forEach((it,i)=>{const c=i%4,r=(i/4)|0,o=Object.assign({},it.o);const b=at(card(.74,.52,o,it.fn),(c-1.5)*.82,.4-r*.6);
     const th=it.thumb;if(th&&th.kind==='local'&&th.type==='image')thumbFor(th.id).then(img=>{if(img&&b.parent){o.img=img;b.userData.paint()}})});
   if(pages>1){at(pill(.26,.36,'‹',()=>go(page-1)),-1.95,.1);at(pill(.26,.36,'›',()=>go(page+1)),1.95,.1);
-    at(label(1,.12,`${page+1} / ${pages}`,{size:.07,color:'#a9adbd'}),0,-.36)}
+    at(label(1,.12,`${page+1} / ${pages}`,{size:.07,color:'#a9adbd'}),0,-.36);
+    padAct.prev=()=>go(page-1);padAct.next=()=>go(page+1)}
+  padAct.back=showMenu;
   const btns=[['‹ Meniu',showMenu]].concat(actions).concat([['⟲ Centruoti',startCenter]]),pw=.8,gap=.08,tot=btns.length*(pw+gap)-gap;
   btns.forEach(([t,fn,acc,fl],i)=>at(pill(pw,.18,t,fn,acc,fl),-tot/2+pw/2+i*(pw+gap),-.6))}
 
@@ -284,8 +289,9 @@ function showHelp(){showMsg('Kaip naudotis',
   '• Išėmus telefoną iš akinių, vaizdą galima stumdyti pirštu.\n'+
   '• „Album“ ir „Failai“ atidaro iPhone parinkiklį – rinkitės „Photo Library“. Failai lieka „Saugykloje“.\n'+
   '• Grotuve: 🔍 didinimas, 🔉🔊 garsumas, „Režimas“ (14 režimų), „Reguliuoti“, „Filtras“, greitis, kartojimas.\n'+
+  '• PS pultelis (Bluetooth): ✕ – pasirinkti/groti, ○ – atgal, □ – pauzė, △ – režimas, ◀ ▶ – ±10 s arba kitas failas, L1/R1 – ±30 s arba puslapis, ▲ – garsas, ▼ – į mėgstamus, Options – meniu, Create – centruoti, svirtelės – sukti vaizdą.\n'+
   '• Visas ekranas iPhone: Safari → Bendrinti → „Į pradžios ekraną“.',
-  [['‹ Meniu',showMenu]],1.35)}
+  [['‹ Meniu',showMenu]],1.55)}
 function showMsg(title,text,btns,th=.9){
   clearScreen();at(label(3.2,.24,title,{size:.15,weight:800}),0,.98);
   at(label(3.4,th+.2,text,{size:.072,color:'#d0d3de',align:'left'}),0,.25);
@@ -313,7 +319,9 @@ function showKeyboard(title,init,onOk,o={}){
     ['https://',()=>add('https://')],['.com',()=>add('.com')],['.lt',()=>add('.lt')]];
   const sw=.42;sp.forEach(([t,fn,acc],i)=>atF(pill(sw,kh,t,fn,acc),(i-(sp.length-1)/2)*(sw+.03),.58-5*(kh+gap)));
   atF(pill(.9,.2,'Atšaukti',()=>back()),-.5,-.98);
-  atF(pill(.9,.2,'Gerai ▶',()=>{const s=txt.trim();if(!s||s==='https://'){toast('Įveskite tekstą');return}onOk(s)},BLUE),.5,-.98)}
+  const ok=()=>{const s=txt.trim();if(!s||s==='https://'){toast('Įveskite tekstą');return}onOk(s)};
+  atF(pill(.9,.2,'Gerai ▶',ok,BLUE),.5,-.98);
+  padAct.back=()=>{txt=txt.slice(0,-1);upd()};padAct.menu=ok;padAct.alt=()=>back()}
 
 /* ---------- peržiūra ---------- */
 const thumbs=new Map();
@@ -397,6 +405,10 @@ function panelMain(){
     ['🗑 Ištrinti',async()=>{await delMedia(r.id);thumbs.delete(r.id);const k=keyOf(r);LS.set('fav',LS.get('fav',[]).filter(x=>keyOf(x)!==k));LS.set('hist',LS.get('hist',[]).filter(x=>keyOf(x)!==k));toast('Ištrinta');showLocal()},'#9b2b25'],
     ['Atšaukti',()=>openMedia(r,ctx)]])]);
   row(A,-1.2,.47);row(B,-1.43,.47);row(C,-1.66,.47);
+  padAct.back=()=>back();padAct.menu=null;padAct.mode=panelMode;
+  padAct.fav=()=>{toggleFav(r);toast(isFav(r)?'★ Pridėta prie mėgstamų':'Pašalinta iš mėgstamų');panelMain()};
+  if(isVid)Object.assign(padAct,{play:()=>vid.paused?playVid():vid.pause(),left:()=>seekBy(-10),right:()=>seekBy(10),prev:()=>seekBy(-30),next:()=>seekBy(30),up:()=>{vid.muted=!vid.muted}});
+  else if(ctx.length>1){const gp=()=>openMedia(ctx[(idx-1+ctx.length)%ctx.length],ctx),gn=()=>openMedia(ctx[(idx+1)%ctx.length],ctx);Object.assign(padAct,{left:gp,right:gn,prev:gp,next:gn})}
   if(!isVid)return;
   let ratio=0,nt=0;
   const bar=cAt(interactive(plane(2.3,.08,(g,W,H)=>{rr(g,2,2,W-4,H-4,(H-4)/2);g.fillStyle='rgba(255,255,255,.2)';g.fill();
@@ -406,12 +418,12 @@ function panelMain(){
     tl.userData.set(fmt(vid.currentTime)+' / '+fmt(vid.duration));refs.pp.userData.set(vid.paused?'▶ Groti':'❚❚ Pauzė');refs.snd.userData.set(vid.muted?'🔇 Įjungti':'🔇 Tyla')}}
 function hideCtrl(){clearCtrl();cAt(pill(.8,.16,'☰ Rodyti valdymą',panelMain),0,-1.3)}
 function panelMode(){
-  clearCtrl();cAt(label(3.4,.12,'Peržiūros režimas: '+MODEDEF[mode].n,{size:.07,color:'#c9ccd8'}),0,-.86);
+  clearCtrl();padAct.back=panelMain;cAt(label(3.4,.12,'Peržiūros režimas: '+MODEDEF[mode].n,{size:.07,color:'#c9ccd8'}),0,-.86);
   const ks=Object.keys(MODEDEF);
   for(let i=0;i<ks.length;i+=5)row(ks.slice(i,i+5).map(k=>[MODEDEF[k].n,()=>{if(mode!==k){mode=k;buildMedia();panelMode()}},k===mode?BLUE:null]),-1.04-(i/5)*.23,.58);
   row([['Reguliuoti',panelAdjust],['‹ Atgal',panelMain]],-1.74,.58)}
 function panelAdjust(){
-  clearCtrl();const deg=v=>Math.round(v*180/Math.PI);
+  clearCtrl();padAct.back=panelMain;const deg=v=>Math.round(v*180/Math.PI);
   infoRow(()=>`${MODEDEF[mode].n} · Dydis ${Math.round(view.zoom*100)}% · Atstumas ${num(view.dist)} m · Aukštis ${num(view.h)} · Pasukta ${deg(view.yaw)}° · Pasvirta ${deg(view.tilt)}° · 3D ${num(view.shift*100,1)}${view.swap?' · akys sukeistos':''}`,-.9);
   row([['Dydis −',()=>adj('zoom',-.1),null,REP],['Dydis +',()=>adj('zoom',.1),null,REP],['Arčiau',()=>adj('dist',-.3),null,REP],['Toliau',()=>adj('dist',.3),null,REP],
     ['Aukštyn',()=>adj('h',.1),null,REP],['Žemyn',()=>adj('h',-.1),null,REP]],-1.08,.48);
@@ -421,7 +433,7 @@ function panelAdjust(){
     ['Atstatyti',()=>{Object.assign(view,{zoom:1,dist:4.6,h:0,yaw:0,tilt:0,shift:0,swap:false});buildMedia();LS.set('view',view);refs.info.userData.set(refs.infoFn())}],
     ['Režimas',panelMode],['‹ Atgal',panelMain]],-1.54,.6)}
 function panelFilter(){
-  clearCtrl();
+  clearCtrl();padAct.back=panelMain;
   infoRow(()=>`Filtras: ${FILTERS[view.filt]} · Šviesumas ${Math.round(view.br*100)} · Kontrastas ${Math.round(view.ct*100)}% · Spalvos ${Math.round(view.sa*100)}%`,-.9);
   row(FILTERS.slice(0,4).map((f,i)=>[f,()=>{view.filt=i;applyU();panelFilter()},i===view.filt?BLUE:null]),-1.06,.6);
   row(FILTERS.slice(4).map((f,j)=>[f,()=>{view.filt=j+4;applyU();panelFilter()},j+4===view.filt?BLUE:null]),-1.28,.6);
@@ -446,6 +458,43 @@ addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-down.x,dy=
 addEventListener('pointerup',()=>{down=null});
 cv.addEventListener('click',()=>{if(!dragged)tap();dragged=false});
 
+/* ---------- PS / žaidimų pultelis ---------- */
+// Standartinis išdėstymas (DualSense / DualShock / Xbox): 0 ✕, 1 ○, 2 □, 3 △, 4 L1, 5 R1, 8 Create, 9 Options, 10 L3, 11 R3, 12–15 kryžmė
+let padOn=false,padPrev=[],padHeld={};
+addEventListener('gamepadconnected',()=>{const first=!padOn;padOn=true;toast('🎮 Pultelis prijungtas');if(first&&started&&padAct.back===null)showMenu()});
+addEventListener('gamepaddisconnected',()=>toast('🎮 Pultelis atjungtas'));
+function padSelect(){
+  if(centerMode){finishCenter();return}
+  if(hover){fire(hover,!hover.userData.tap);return}
+  if(pending){toast('Spustelėkite akinių mygtuką');return}
+  if(padAct.play)padAct.play()}
+function padPress(i){
+  const a=padAct,call=f=>{if(f)f()};
+  switch(i){
+    case 0:padSelect();break;
+    case 1:call(a.back);break;
+    case 2:call(a.play);break;
+    case 3:call(a.alt||a.mode);break;
+    case 4:call(a.prev);break;
+    case 5:call(a.next);break;
+    case 8:case 10:case 11:finishCenter();break;
+    case 9:if(a.menu)a.menu();else if(a.back!==null)showMenu();break;
+    case 12:call(a.up);break;
+    case 13:call(a.fav);break;
+    case 14:call(a.left);break;
+    case 15:call(a.right);break}}
+function padPoll(now,dt){
+  const list=navigator.getGamepads?navigator.getGamepads():[];let gp=null;
+  for(const g of list)if(g&&g.connected){gp=g;break}
+  if(!gp)return;padOn=true;
+  gp.buttons.forEach((b,i)=>{const p=b.pressed||b.value>.5;
+    if(p&&!padPrev[i]){padHeld[i]=now+450;padPress(i)}
+    else if(p&&(i===14||i===15)&&padAct.play&&now>padHeld[i]){padHeld[i]=now+150;padPress(i)}
+    padPrev[i]=p});
+  const dz=v=>Math.abs(v)<.2?0:v,ax=dz(gp.axes[0]||0)+dz(gp.axes[2]||0),ay=dz(gp.axes[1]||0)+dz(gp.axes[3]||0),k=dt*.0022;
+  if(!ax&&!ay)return;
+  root.rotation.y-=ax*k;root.rotation.x=Math.max(-1.4,Math.min(1.4,root.rotation.x+ay*k))}
+
 let started=false;
 function start(){
   if(started)return;started=true;$('#start').style.display='none';
@@ -466,6 +515,7 @@ let last=performance.now();
 function loop_(now){
   requestAnimationFrame(loop_);const dt=Math.min(100,now-last);last=now;
   if(hasOri)head.quaternion.slerp(tq,.5);
+  if(started)padPoll(now,dt);
   scene.updateMatrixWorld();gaze(dt);if(tick)tick(now);if(toastM&&now>toastT)dropToast();
   const w=innerWidth,h=innerHeight;
   if(stereo){renderer.setScissorTest(true);renderer.setViewport(0,0,w/2,h);renderer.setScissor(0,0,w/2,h);renderer.render(scene,camL);
