@@ -75,17 +75,16 @@ function ago(t){const m=Math.round((Date.now()-t)/60000);if(m<1)return'ką tik';
 const renderer=new THREE.WebGLRenderer({canvas:$('#c'),antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x07070b);
-const grid=new THREE.GridHelper(40,40,0x2a2a3a,0x16161f);grid.position.y=-1.7;scene.add(grid);
+const bg=scene.background;let mediaZoom=1;
 const head=new THREE.Object3D();scene.add(head);
 const mkCam=()=>new THREE.PerspectiveCamera(BASE_FOV,1,0.05,200);
 const camL=mkCam(),camR=mkCam(),camC=mkCam(),cams=[camL,camR,camC];
 camL.position.x=-0.032;camR.position.x=0.032;
-camL.layers.enable(1);camR.layers.enable(2);camC.layers.enable(1);
 head.add(camL,camR,camC);
 const root=new THREE.Group();root.rotation.order='YXZ';scene.add(root);
 let screen=new THREE.Group();root.add(screen);
 function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);const a=stereo?(w/2)/h:w/h;for(const c of cams){c.aspect=a;c.updateProjectionMatrix()}}
-function setFov(z){for(const c of cams){c.fov=BASE_FOV/z;c.updateProjectionMatrix()}}
+function setFov(z){mediaZoom=z}
 addEventListener('resize',resize);resize();
 
 /* ---------- piešimas ---------- */
@@ -209,7 +208,7 @@ function clearScreen(){
   screen.traverse(o=>{if(o.material){if(o.material.map)o.material.map.dispose();o.material.dispose()}if(o.geometry)o.geometry.dispose()});
   if(curTex){curTex.dispose();curTex=null}
   screen=new THREE.Group();root.add(screen);hits=[];ctrl=[];refs={};mediaG=null;cur=null;
-  hover=null;pending=null;tick=null;fresh=true;grid.visible=true;scene.background.setHex(0x07070b);setFov(1);
+  hover=null;pending=null;tick=null;fresh=true;bg.setHex(0x07070b);setFov(1);
   padAct={back:()=>back()}}
 function autoCenter(){const e=new THREE.Euler().setFromQuaternion(head.quaternion,'YXZ');root.rotation.set(0,e.y,0)}
 const fileIn=$('#file');
@@ -357,8 +356,8 @@ function buildMedia(){
     if(st){const left=(L===1)!==view.swap;
       if(st==='tb'){u.sc.value.set(1,.5);u.of.value.set(0,left?.5:0)}else{u.sc.value.set(.5,1);u.of.value.set(left?0:.5,0)}
       u.of.value.x+=left?view.shift:-view.shift}
-    const m=new THREE.Mesh(geo,new THREE.ShaderMaterial({uniforms:u,vertexShader:VS,fragmentShader:FS}));m.layers.set(L);m.renderOrder=-1;mediaG.add(m)}
-  grid.visible=flat;scene.background.setHex(flat?0x050507:0);setFov(flat?1:view.zoom)}
+    const m=new THREE.Mesh(geo,new THREE.ShaderMaterial({uniforms:u,vertexShader:VS,fragmentShader:FS}));m.layers.set(L===0?4:L===1?5:6);m.renderOrder=-1;mediaG.add(m)}
+  bg.setHex(flat?0x050507:0);setFov(flat?1:view.zoom)}
 function applyU(){if(mediaG)mediaG.traverse(o=>{const u=o.material&&o.material.uniforms;if(u){u.filt.value=view.filt;u.br.value=view.br;u.ct.value=view.ct;u.sa.value=view.sa}});LS.set('view',view)}
 function adj(k,d){const[a,b]=LIM[k];view[k]=Math.max(a,Math.min(b,Math.round((view[k]+d)*1000)/1000));
   if(k==='shift'&&!MODEDEF[mode].st)toast('3D poslinkis veikia tik 3D režimuose',1500);
@@ -517,10 +516,16 @@ function loop_(now){
   if(hasOri)head.quaternion.slerp(tq,.5);
   if(started)padPoll(now,dt);
   scene.updateMatrixWorld();gaze(dt);if(tick)tick(now);if(toastM&&now>toastT)dropToast();
-  const w=innerWidth,h=innerHeight;
-  if(stereo){renderer.setScissorTest(true);renderer.setViewport(0,0,w/2,h);renderer.setScissor(0,0,w/2,h);renderer.render(scene,camL);
-    renderer.setViewport(w/2,0,w/2,h);renderer.setScissor(w/2,0,w/2,h);renderer.render(scene,camR)}
-  else{renderer.setScissorTest(false);renderer.setViewport(0,0,w,h);renderer.render(scene,camC)}}
+  const w=innerWidth,h=innerHeight;renderer.setScissorTest(true);
+  if(stereo){renderEye(camL,5,0,w/2,h);renderEye(camR,6,w/2,w/2,h)}else renderEye(camC,5,0,w,h)}
+/* 1) nuotrauka/video su savo mastu, 2) mygtukai visada ant viršaus ir nesididina */
+function renderEye(cam,eyeLayer,x,w,h){
+  renderer.setViewport(x,0,w,h);renderer.setScissor(x,0,w,h);
+  cam.fov=BASE_FOV/mediaZoom;cam.updateProjectionMatrix();cam.layers.set(4);cam.layers.enable(eyeLayer);
+  renderer.autoClear=true;scene.background=bg;renderer.render(scene,cam);
+  renderer.clearDepth();renderer.autoClear=false;scene.background=null;
+  cam.fov=BASE_FOV;cam.updateProjectionMatrix();cam.layers.set(0);renderer.render(scene,cam);
+  renderer.autoClear=true;scene.background=bg}
 requestAnimationFrame(loop_);
 }
 </script>
